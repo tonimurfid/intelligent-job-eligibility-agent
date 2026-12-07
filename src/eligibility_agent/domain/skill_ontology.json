@@ -53,7 +53,8 @@
     "kafka": ["apache kafka"],
     "airflow": ["apache airflow"],
     "linux": ["ubuntu", "bash", "shell scripting"],
-    "pytest": ["py.test", "unit testing"],
+    "pytest": ["py.test"],
+    "unit_testing": ["unit testing", "automated testing"],
     "pandas": ["pd"],
     "numpy": ["np"],
     "vector_database": ["vector db", "vectordb", "pinecone", "qdrant", "milvus", "weaviate", "chroma", "chromadb", "faiss"],
@@ -88,7 +89,7 @@
     "spark": ["machine_learning"],
     "pandas": ["python"],
     "numpy": ["python"],
-    "pytest": ["python"]
+    "pytest": ["python", "unit_testing"]
   },
   "anti_alias_pairs": [
     ["java", "javascript"],

@@ -26,11 +26,14 @@ def hash_api_key(raw_key: str, pepper: str) -> str:
 
 
 def verify_api_key_user(conn: sqlite3.Connection, raw_key: str, pepper: str) -> CurrentUser | None:
+    from eligibility_agent.storage.database import DB_LOCK
+
     expected_digest = hash_api_key(raw_key, pepper)
-    row = conn.execute(
-        "SELECT id, username, token_hash FROM users WHERE token_hash = ? AND is_active = 1",
-        (expected_digest,),
-    ).fetchone()
+    with DB_LOCK:
+        row = conn.execute(
+            "SELECT id, username, token_hash FROM users WHERE token_hash = ? AND is_active = 1",
+            (expected_digest,),
+        ).fetchone()
     if row is None:
         return None
     if not hmac.compare_digest(row["token_hash"], expected_digest):

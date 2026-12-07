@@ -57,6 +57,7 @@ class WorkAuthorizationInput(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     authorized_countries: list[str] = Field(default_factory=list, max_length=30)
+    citizenship_countries: list[str] | None = Field(default=None, max_length=10)
     requires_sponsorship: bool | None = None
     visa_status: str | None = Field(default=None, max_length=120)
     has_security_clearance: bool | None = None

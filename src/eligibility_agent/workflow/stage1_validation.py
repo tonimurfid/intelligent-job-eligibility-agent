@@ -89,6 +89,14 @@ class InputValidatorAgent:
                         _inspect(c, "candidate.work_authorization.countries") or ""
                         for c in sanitized_work_auth.authorized_countries
                     ],
+                    "citizenship_countries": (
+                        [
+                            _inspect(c, "candidate.work_authorization.citizenship") or ""
+                            for c in sanitized_work_auth.citizenship_countries
+                        ]
+                        if sanitized_work_auth.citizenship_countries is not None
+                        else None
+                    ),
                     "visa_status": _inspect(
                         sanitized_work_auth.visa_status, "candidate.work_authorization.visa_status"
                     ),
@@ -135,6 +143,21 @@ class InputValidatorAgent:
                 }
             )
 
+        sanitized_edu_req = job.educational_qualifications
+        if sanitized_edu_req is not None:
+            sanitized_edu_req = sanitized_edu_req.model_copy(
+                update={
+                    "minimum_degree": _inspect(
+                        sanitized_edu_req.minimum_degree,
+                        "job.educational_qualifications.minimum_degree",
+                    ),
+                    "required_fields": [
+                        _inspect(f, "job.educational_qualifications.required_fields") or ""
+                        for f in sanitized_edu_req.required_fields
+                    ],
+                }
+            )
+
         clean_job = JobDescription(
             job_id=job.job_id,
             title=sanitized_title,
@@ -142,7 +165,7 @@ class InputValidatorAgent:
             preferred_skills=[s for s in sanitized_preferred if s.strip()],
             minimum_experience_years=job.minimum_experience_years,
             location=sanitized_loc,
-            educational_qualifications=job.educational_qualifications,
+            educational_qualifications=sanitized_edu_req,
             employment_restrictions=[r for r in sanitized_restrictions if r.strip()],
             max_notice_period_days=job.max_notice_period_days,
             notice_period_mandatory=job.notice_period_mandatory,

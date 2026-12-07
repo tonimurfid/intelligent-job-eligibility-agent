@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-import threading
 import uuid
 from datetime import datetime, timezone
 
@@ -17,8 +16,7 @@ from eligibility_agent.domain.models import (
     StageTraceEntry,
 )
 from eligibility_agent.security.pii_redactor import redact_payload
-
-_WRITE_LOCK = threading.Lock()
+from eligibility_agent.storage.database import DB_LOCK
 
 
 class TenantScopedEvaluationRepository:
@@ -64,7 +62,7 @@ class TenantScopedEvaluationRepository:
             persisted_response.security_telemetry.pii_redacted_categories
         )
 
-        with _WRITE_LOCK:
+        with DB_LOCK, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO eligibility_evaluations
@@ -100,34 +98,35 @@ class TenantScopedEvaluationRepository:
                     created_at,
                 ),
             )
-            self._conn.commit()
 
         return EligibilityResponse.model_validate(scrubbed_resp_dict)
 
     def get_by_id(self, evaluation_id: str) -> EligibilityResponse | None:
-        row = self._conn.execute(
-            """
-            SELECT response_json
-            FROM eligibility_evaluations
-            WHERE id = ? AND owner_id = ?
-            """,
-            (evaluation_id, self._owner_id),
-        ).fetchone()
+        with DB_LOCK:
+            row = self._conn.execute(
+                """
+                SELECT response_json
+                FROM eligibility_evaluations
+                WHERE id = ? AND owner_id = ?
+                """,
+                (evaluation_id, self._owner_id),
+            ).fetchone()
         if row is None:
             return None
         return EligibilityResponse.model_validate_json(row["response_json"])
 
     def list_mine(self, limit: int = 50) -> list[EvaluationSummary]:
-        rows = self._conn.execute(
-            """
-            SELECT id, job_title, decision, confidence_score, created_at
-            FROM eligibility_evaluations
-            WHERE owner_id = ?
-            ORDER BY created_at DESC
-            LIMIT ?
-            """,
-            (self._owner_id, max(1, min(limit, 200))),
-        ).fetchall()
+        with DB_LOCK:
+            rows = self._conn.execute(
+                """
+                SELECT id, job_title, decision, confidence_score, created_at
+                FROM eligibility_evaluations
+                WHERE owner_id = ?
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (self._owner_id, max(1, min(limit, 200))),
+            ).fetchall()
         return [
             EvaluationSummary(
                 evaluation_id=row["id"],
@@ -140,17 +139,18 @@ class TenantScopedEvaluationRepository:
         ]
 
     def get_audit_by_evaluation_id(self, evaluation_id: str) -> AuditRecordPublic | None:
-        row = self._conn.execute(
-            """
-            SELECT id, evaluation_id, event_type, input_sha256,
-                   redacted_trace_json, redaction_count, latency_ms, created_at
-            FROM audit_logs
-            WHERE evaluation_id = ? AND owner_id = ?
-            ORDER BY created_at DESC
-            LIMIT 1
-            """,
-            (evaluation_id, self._owner_id),
-        ).fetchone()
+        with DB_LOCK:
+            row = self._conn.execute(
+                """
+                SELECT id, evaluation_id, event_type, input_sha256,
+                       redacted_trace_json, redaction_count, latency_ms, created_at
+                FROM audit_logs
+                WHERE evaluation_id = ? AND owner_id = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (evaluation_id, self._owner_id),
+            ).fetchone()
         if row is None:
             return None
         trace_obj = json.loads(row["redacted_trace_json"])

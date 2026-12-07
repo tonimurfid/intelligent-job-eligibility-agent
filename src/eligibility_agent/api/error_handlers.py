@@ -29,9 +29,13 @@ def register_exception_handlers(app: FastAPI) -> None:
         safe_details = []
         for err in exc.errors():
             msg, _ = redact_text(str(err.get("msg", "Invalid value")))
+            safe_loc = [
+                redact_text(item)[0] if isinstance(item, str) else item
+                for item in err.get("loc", [])
+            ]
             safe_details.append(
                 {
-                    "loc": list(err.get("loc", [])),
+                    "loc": safe_loc,
                     "msg": msg,
                     "type": err.get("type", "validation_error"),
                 }

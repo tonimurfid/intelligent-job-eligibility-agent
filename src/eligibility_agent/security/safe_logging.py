@@ -15,7 +15,16 @@ class PIIRedactingFilter(logging.Filter):
         if isinstance(record.args, dict):
             record.args, _ = redact_payload(record.args)
         elif isinstance(record.args, tuple):
-            record.args = tuple(redact_text(a)[0] if isinstance(a, str) else a for a in record.args)
+            record.args = tuple(
+                redact_text(a)[0]
+                if isinstance(a, str)
+                else (
+                    redact_text(str(a))[0]
+                    if not isinstance(a, (int, float, bool, type(None)))
+                    else a
+                )
+                for a in record.args
+            )
         return True
 
 

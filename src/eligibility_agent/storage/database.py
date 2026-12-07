@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 from eligibility_agent.config import Settings
 from eligibility_agent.security.auth import hash_api_key
+
+DB_LOCK = threading.RLock()
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users (

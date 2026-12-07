@@ -83,29 +83,18 @@ def parse_degree_level(raw: str | None) -> DegreeLevel:
     if not raw:
         return DegreeLevel.NONE
     text = raw.strip().lower()
-    if any(k in text for k in ("phd", "ph.d", "doctorate", "doctoral")):
+    if re.search(r"\b(?:phd|ph\.d\.?|doctorate|doctoral)\b", text):
         return DegreeLevel.PHD
-    if any(k in text for k in ("master", "msc", "m.sc", "m.s.", "ms ", "mba", "meng", "s2")):
+    if re.search(r"\b(?:master'?s?|msc|m\.sc\.?|m\.s\.?|ms|m\.a\.?|ma|mba|meng|s2)\b", text):
         return DegreeLevel.MASTER
-    if any(
-        k in text
-        for k in (
-            "bachelor",
-            "bsc",
-            "b.sc",
-            "b.s.",
-            "bs ",
-            "b.tech",
-            "btech",
-            "b.e.",
-            "s1",
-            "undergrad",
-        )
+    if re.search(
+        r"\b(?:bachelor'?s?|bsc|b\.sc\.?|b\.s\.?|bs|b\.a\.?|ba|b\.tech|btech|b\.e\.?|s1|undergrad(?:uate)?)\b",
+        text,
     ):
         return DegreeLevel.BACHELOR
-    if any(k in text for k in ("associate", "diploma", "d3", "d4")):
+    if re.search(r"\b(?:associate'?s?|diploma|d3|d4)\b", text):
         return DegreeLevel.ASSOCIATE
-    if any(k in text for k in ("high school", "secondary", "sma", "ged")):
+    if re.search(r"\b(?:high\s+school|secondary|sma|ged)\b", text):
         return DegreeLevel.HIGH_SCHOOL
     return DegreeLevel.NONE
 
@@ -113,7 +102,7 @@ def parse_degree_level(raw: str | None) -> DegreeLevel:
 def normalize_field_cluster(raw: str) -> str:
     cleaned = raw.strip().lower()
     for cluster, terms in FIELD_CLUSTERS.items():
-        if any(term in cleaned for term in terms):
+        if any(re.search(rf"\b{re.escape(term)}\b", cleaned) for term in terms):
             return cluster
     return cleaned
 
@@ -124,19 +113,22 @@ def parse_notice_period_days(raw: str | None) -> int | None:
     text = raw.strip().lower()
     if re.search(r"\b(?:immediate|immediately|asap|available\s+now|0\s*days?)\b", text):
         return 0
-    m = re.search(r"(\d+)\s*(day|days|d|week|weeks|wk|wks|month|months|mo|mos)", text)
+    m = re.search(
+        r"\b(\d+(?:\.\d+)?)\s*(day|days|d|week|weeks|wk|wks|month|months|mo|mos)\b",
+        text,
+    )
     if not m:
         if text.isdigit():
             return int(text)
         return None
-    num = int(m.group(1))
+    num = float(m.group(1))
     unit = m.group(2)
     if unit.startswith("d"):
-        return num
+        return round(num)
     if unit.startswith("w"):
-        return num * 7
+        return round(num * 7)
     if unit.startswith("m"):
-        return num * 30
+        return round(num * 30)
     return None
 
 
@@ -184,6 +176,13 @@ def compute_merged_experience_years(
                 f"Invalid date range in work_experience[{idx}] ({entry.role}): start > end."
             )
             continue
+        if start > eval_date:
+            notes.append(
+                f"Future work_experience[{idx}] ({entry.role}) starting after evaluation date ignored."
+            )
+            continue
+        if end > eval_date:
+            end = eval_date
         intervals.append((start, end))
 
     if not intervals:
@@ -203,11 +202,17 @@ def compute_merged_experience_years(
 
 
 def _extract_countries_from_text(text: str) -> list[str]:
+    """
+    Extract country mentions safely:
+    - 2-letter ISO codes (US, UK, IN, ID, SG, etc.) MUST match UPPERCASE only
+      so English words like 'in', 'id', or 'us' never trigger false country matches.
+    - Multi-letter country names/aliases match case-insensitively with word boundaries.
+    """
     found: set[str] = set()
     lower = text.lower()
     for alias, canon in COUNTRY_ALIASES.items():
         if len(alias) <= 2:
-            if re.search(rf"\b{re.escape(alias)}\b", lower):
+            if re.search(rf"\b{re.escape(alias.upper())}\b", text):
                 found.add(canon)
         else:
             if re.search(rf"\b{re.escape(alias)}\b", lower):
@@ -323,24 +328,32 @@ class RequirementExtractorAgent:
         requires_clearance = False
         complex_clauses: list[str] = []
 
+        sponsorship_no_re = re.compile(
+            r"\b(?:no|cannot|unable to|without|not\s+offering)\s+(?:visa\s+)?sponsorship\b"
+        )
+        sponsorship_yes_re = re.compile(
+            r"(?<!\bno\s)(?<!\bwithout\s)(?<!\bnot\s)\b(?:visa\s+)?sponsorship\s+"
+            r"(?:is\s+)?(?:available|provided|offered|supported)\b"
+        )
+
         for item in job.employment_restrictions:
             item_low = item.lower()
-            if re.search(
-                r"\b(?:no|cannot|unable to|without)\s+(?:visa\s+)?sponsorship\b", item_low
-            ):
-                sponsorship_no = True
-            if re.search(
-                r"\b(?:visa\s+)?sponsorship\s+(?:available|provided|offered|supported)\b", item_low
-            ):
-                sponsorship_yes = True
+            for clause in re.split(r"[.;,\n]+", item_low):
+                if sponsorship_no_re.search(clause):
+                    sponsorship_no = True
+                elif sponsorship_yes_re.search(clause):
+                    sponsorship_yes = True
             if re.search(
                 r"\b(?:authorized to work|work authorization|right to work|work permit)\b", item_low
             ):
                 req_auth_countries.update(_extract_countries_from_text(item))
             if re.search(r"\b(?:citizens?\s+only|citizenship\s+required)\b", item_low):
                 countries = _extract_countries_from_text(item)
-                req_citizen_countries.update(countries)
-                req_auth_countries.update(countries)
+                if countries:
+                    req_citizen_countries.update(countries)
+                    req_auth_countries.update(countries)
+                else:
+                    complex_clauses.append(item)
             if re.search(r"\bsecurity\s+clearance\b", item_low):
                 requires_clearance = True
             if re.search(r"\b(?:only if|unless|except when)\b", item_low):
@@ -348,13 +361,11 @@ class RequirementExtractorAgent:
 
         # Also inspect raw_description for sponsorship contradictions
         if job.raw_description:
-            rd_low = job.raw_description.lower()
-            if re.search(r"\b(?:no|cannot|unable to|without)\s+(?:visa\s+)?sponsorship\b", rd_low):
-                sponsorship_no = True
-            if re.search(
-                r"\b(?:visa\s+)?sponsorship\s+(?:available|provided|offered|supported)\b", rd_low
-            ):
-                sponsorship_yes = True
+            for clause in re.split(r"[.;,\n]+", job.raw_description.lower()):
+                if sponsorship_no_re.search(clause):
+                    sponsorship_no = True
+                elif sponsorship_yes_re.search(clause):
+                    sponsorship_yes = True
 
         # Infer work-auth country from location when non-worldwide countries are specified
         if job.location and not job.location.remote_worldwide and job.location.countries:

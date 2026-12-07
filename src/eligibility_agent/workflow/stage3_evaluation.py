@@ -30,14 +30,18 @@ def compute_confidence(
 ) -> tuple[float, ConfidenceBreakdown]:
     """Documented, bounded [0.0, 1.0] epistemic confidence calculation."""
     if not gate_outcomes:
+        n_crit = sum(1 for c in conflicts if c.severity == "CRITICAL")
+        n_minor = sum(1 for c in conflicts if c.severity == "MINOR")
+        conflict_penalty = max(0.25, 1.0 - 0.30 * n_crit - 0.10 * n_minor)
+        score = round(min(1.0, max(0.0, conflict_penalty)), 4)
         breakdown = ConfidenceBreakdown(
             data_completeness=1.0,
             effective_completeness=1.0,
             rule_certainty=1.0,
-            conflict_penalty=1.0,
+            conflict_penalty=round(conflict_penalty, 4),
             unresolved_penalty=1.0,
         )
-        return 1.0, breakdown
+        return score, breakdown
 
     total_weight = sum(g.weight for g in gate_outcomes) or 1.0
     evaluated = [g for g in gate_outcomes if g.status != GateStatus.UNKNOWN]
@@ -313,6 +317,21 @@ class EligibilityEvaluatorAgent:
                                 f"Candidate lacks work authorization in required country ({', '.join(sorted(req_set))})."
                             )
 
+                if res.requires_citizenship_countries:
+                    req_cit = set(res.requires_citizenship_countries)
+                    if cand_auth.citizenship_countries is None:
+                        auth_unknown_reasons.append(
+                            f"Role requires citizenship ({', '.join(sorted(req_cit))}), "
+                            "but candidate citizenship is unspecified."
+                        )
+                    else:
+                        cand_cit = {normalize_country(c) for c in cand_auth.citizenship_countries}
+                        if not (cand_cit & req_cit):
+                            auth_fail_reasons.append(
+                                f"Role requires citizenship ({', '.join(sorted(req_cit))}) "
+                                "which candidate does not hold."
+                            )
+
                 if res.requires_security_clearance:
                     if cand_auth.has_security_clearance is False:
                         auth_fail_reasons.append(
@@ -391,12 +410,16 @@ class EligibilityEvaluatorAgent:
                 )
                 supporting.append("Location compatible: role is remote worldwide.")
             elif job.location.work_mode in (WorkMode.ONSITE, WorkMode.HYBRID):
-                req_places = {
-                    p.strip().lower()
-                    for p in (job.location.cities + job.location.countries)
-                    if p.strip()
-                }
-                cand_places = {p.strip().lower() for p in cand.preferred_locations if p.strip()}
+                req_places: set[str] = set()
+                for place in job.location.cities + job.location.countries:
+                    for part in place.split(","):
+                        if part.strip():
+                            req_places.add(normalize_country(part))
+                cand_places: set[str] = set()
+                for place in cand.preferred_locations:
+                    for part in place.split(","):
+                        if part.strip():
+                            cand_places.add(normalize_country(part))
                 if cand.willing_to_relocate or not req_places or (req_places & cand_places):
                     outcomes.append(
                         GateOutcome(
@@ -455,7 +478,25 @@ class EligibilityEvaluatorAgent:
 
         # 5. Educational Qualifications Gate
         edu_req = job.educational_qualifications
-        if edu_req is not None and spec.job_required_degree != DegreeLevel.NONE:
+        if (
+            edu_req is not None
+            and edu_req.minimum_degree
+            and spec.job_required_degree == DegreeLevel.NONE
+        ):
+            outcomes.append(
+                GateOutcome(
+                    name="education",
+                    is_hard_gate=edu_req.is_mandatory,
+                    status=GateStatus.UNKNOWN,
+                    weight=DEFAULT_WEIGHTS["education"],
+                    certainty=0.0,
+                    reason=f"Unrecognized required degree qualification: '{edu_req.minimum_degree}'.",
+                )
+            )
+            unresolved.append(
+                f"Job specifies unrecognized minimum degree '{edu_req.minimum_degree}'; requires review."
+            )
+        elif edu_req is not None and spec.job_required_degree != DegreeLevel.NONE:
             edu_conflict = "education" in conflict_fields
             if edu_conflict:
                 outcomes.append(
@@ -499,7 +540,21 @@ class EligibilityEvaluatorAgent:
                     )
                     unresolved.append("Candidate educational background is missing.")
             elif spec.candidate_highest_degree.value >= spec.job_required_degree.value:
-                if (
+                if spec.job_required_fields and not spec.candidate_fields_of_study:
+                    outcomes.append(
+                        GateOutcome(
+                            name="education",
+                            is_hard_gate=edu_req.is_mandatory,
+                            status=GateStatus.UNKNOWN,
+                            weight=DEFAULT_WEIGHTS["education"],
+                            certainty=0.0,
+                            reason="Degree level met, but candidate field of study is missing.",
+                        )
+                    )
+                    unresolved.append(
+                        "Degree level meets minimum, but candidate field of study is missing."
+                    )
+                elif (
                     spec.job_required_fields
                     and spec.candidate_fields_of_study
                     and not (set(spec.job_required_fields) & set(spec.candidate_fields_of_study))

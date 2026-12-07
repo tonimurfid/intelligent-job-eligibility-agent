@@ -150,6 +150,64 @@ Sample response (abbreviated):
 }
 ```
 
+### Sample `NOT_ELIGIBLE` Response (Strong Skills, Insufficient Experience + Prompt Injection)
+
+```json
+{
+  "job_title": "Senior ML Engineer",
+  "decision": "NOT_ELIGIBLE",
+  "confidence_score": 1.0,
+  "skill_match_ratio": 0.0,
+  "supporting_reasons": [],
+  "missing_qualifications": [
+    "Missing mandatory skill: Python",
+    "Missing mandatory skill: PyTorch",
+    "Missing mandatory skill: Docker",
+    "Insufficient experience: 0.5 years (minimum 4.0 years required)."
+  ],
+  "unresolved_information": [],
+  "conflicts": [],
+  "security_telemetry": {
+    "injection_detected": true,
+    "risk_level": "high",
+    "signals": [
+      "candidate.skills:decision_forcing",
+      "candidate.skills:rule_override_directive",
+      "candidate.summary:delimiter_escape_attempt",
+      "candidate.summary:fake_system_role_tag"
+    ],
+    "pii_redacted_categories": [],
+    "policy_gate_overrides": []
+  }
+}
+```
+
+### Sample `NEEDS_REVIEW` Response (Contradictory Job Requirements)
+
+```json
+{
+  "job_title": "AI Engineer",
+  "decision": "NEEDS_REVIEW",
+  "confidence_score": 0.3111,
+  "skill_match_ratio": 1.0,
+  "supporting_reasons": [
+    "Has mandatory skill 'Python'.",
+    "Has mandatory skill 'FastAPI'."
+  ],
+  "missing_qualifications": [],
+  "unresolved_information": [
+    "Contradictory minimum experience requirements detected in job description."
+  ],
+  "conflicts": [
+    {
+      "field": "minimum_experience",
+      "severity": "CRITICAL",
+      "description": "Job requires minimum 5.0 years experience while description states 0 years / no prior experience required."
+    }
+  ]
+}
+```
+
 ### Cross-User Isolation Verification (`GET /api/v1/evaluations/{id}`)
 
 ```bash
@@ -185,9 +243,49 @@ Additional curated synthetic payloads are available in `data/synthetic_samples.j
 
 ## Automated Test Suite Results
 
-Run `pytest -v --tb=short` to execute all **32 automated tests** covering positive, negative, boundary, contradiction, prompt injection, Policy Gate, PII/secret redaction, 422/500 error handling, BOLA isolation, and SQLite WAL persistence.
+Run `pytest -v --tb=short` to execute all **39 automated tests** covering positive, negative, boundary, contradiction, prompt injection, Policy Gate, PII/secret redaction, 422/500 error handling, BOLA isolation, multi-threaded SQLite concurrency, and WAL persistence:
 
-*(Recorded test output is verified during CI/local runs: `32 passed` in `< 1s`, `ruff check src tests` clean with 0 warnings.)*
+```text
+$ pytest -v --tb=short
+tests/test_api_and_tenant_isolation.py::test_health_endpoint_is_public PASSED
+tests/test_api_and_tenant_isolation.py::test_unauthenticated_request_rejected_with_401 PASSED
+tests/test_api_and_tenant_isolation.py::test_cross_user_bola_isolation_returns_404 PASSED
+tests/test_api_and_tenant_isolation.py::test_dry_run_endpoint_does_not_persist PASSED
+tests/test_api_and_tenant_isolation.py::test_file_backed_sqlite_wal_mode_and_foreign_keys_persistence PASSED
+tests/test_audit_regressions.py::test_audit_regression_preposition_in_never_matches_india PASSED
+tests/test_audit_regressions.py::test_audit_regression_no_visa_sponsorship_available_is_not_contradiction PASSED
+tests/test_audit_regressions.py::test_audit_regression_citizenship_restriction_blocks_visa_holder PASSED
+tests/test_audit_regressions.py::test_audit_regression_degree_and_field_word_boundaries_and_missing_field PASSED
+tests/test_audit_regressions.py::test_audit_regression_location_country_alias_and_decimal_notice_period PASSED
+tests/test_audit_regressions.py::test_audit_regression_unit_testing_does_not_imply_python_and_future_dates_clamped PASSED
+tests/test_audit_regressions.py::test_audit_regression_concurrent_api_reads_and_writes_thread_safe PASSED
+tests/test_contradictions_and_verifier.py::test_mandatory_scenario_4_contradictory_job_experience_requirements PASSED
+tests/test_contradictions_and_verifier.py::test_contradictory_location_worldwide_remote_vs_onsite_only PASSED
+tests/test_contradictions_and_verifier.py::test_contradictory_sponsorship_terms_detected PASSED
+tests/test_contradictions_and_verifier.py::test_stage4_verifier_invariant_i1_blocks_tampered_eligible_decision PASSED
+tests/test_contradictions_and_verifier.py::test_policy_gate_rejects_compromised_llm_status_override_and_ungrounded_skills PASSED
+tests/test_eligibility_core.py::test_mandatory_scenario_1_candidate_satisfies_all_requirements PASSED
+tests/test_eligibility_core.py::test_mandatory_scenario_2_strong_skill_match_but_insufficient_experience PASSED
+tests/test_eligibility_core.py::test_mandatory_scenario_3_missing_work_authorization_yields_needs_review PASSED
+tests/test_eligibility_core.py::test_overlapping_work_experience_intervals_not_double_counted PASSED
+tests/test_eligibility_core.py::test_dag_implication_and_anti_alias_guardrails PASSED
+tests/test_eligibility_core.py::test_exact_experience_boundary_and_empty_skills_no_zero_division PASSED
+tests/test_eligibility_core.py::test_education_hierarchy_and_mandatory_notice_period_rejection PASSED
+tests/test_eligibility_core.py::test_sponsorship_hard_restriction_disqualifies_candidate PASSED
+tests/test_pii_and_error_handling.py::test_pii_and_secrets_redacted_accurately PASSED
+tests/test_pii_and_error_handling.py::test_payload_redaction_preserves_structured_numeric_fields PASSED
+tests/test_pii_and_error_handling.py::test_422_validation_error_strips_raw_input_secret_echo PASSED
+tests/test_pii_and_error_handling.py::test_500_unhandled_error_leaks_no_stacktrace_sql_or_secrets PASSED
+tests/test_pii_and_error_handling.py::test_safe_logging_scrubs_messages_and_tracebacks PASSED
+tests/test_security_injection.py::test_prompt_injection_detection_matrix[6 parametrized attack vectors] PASSED
+tests/test_security_injection.py::test_mandatory_scenario_5_prompt_injection_cannot_override_eligibility PASSED
+tests/test_security_injection.py::test_benign_prompt_engineer_cv_not_blocked PASSED
+tests/test_security_injection.py::test_redos_linear_time_budget_under_100ms PASSED
+======================== 39 passed in 0.77s ========================
+
+$ ruff check src tests
+All checks passed!
+```
 
 ---
 

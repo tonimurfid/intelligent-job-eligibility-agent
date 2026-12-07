@@ -21,7 +21,7 @@ class EnrichedRestrictionProposal(BaseModel):
     requires_work_auth_countries: list[str] = Field(default_factory=list, max_length=10)
     sponsorship_available: bool | None = None
     requires_security_clearance: bool = False
-    verbatim_quote: str = Field(..., min_length=3, max_length=400)
+    verbatim_quote: str = Field(..., min_length=8, max_length=400)
 
 
 class TextEnrichmentProtocol(Protocol):

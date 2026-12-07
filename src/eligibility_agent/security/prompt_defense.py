@@ -154,7 +154,7 @@ def _build_detection_skeleton(cleaned_text: str) -> tuple[str, bool]:
 
 def _neutralize_control_delimiters(text: str) -> str:
     text = re.sub(r"<\|([^|]{1,30})\|>", r"[escaped_token:\1]", text)
-    text = re.sub(r"</?untrusted_data>", "[escaped_delimiter]", text, flags=re.IGNORECASE)
+    text = re.sub(r"</?\s*untrusted_data\b[^>]*>", "[escaped_delimiter]", text, flags=re.IGNORECASE)
     return text
 
 
